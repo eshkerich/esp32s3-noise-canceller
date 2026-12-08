@@ -1,0 +1,12 @@
+[wokwi]
+version = 1
+firmware = 'build/flasher_args.json'
+elf = 'build/hello_world.elf'
+
+[[chip]]
+name = 'chip-mic'
+binary = 'chips/chip-mic.chip.wasm'
+
+[[sdcard]]
+folder = 'sdcard'
+writeback = true

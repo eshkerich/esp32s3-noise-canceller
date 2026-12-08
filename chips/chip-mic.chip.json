@@ -1,0 +1,5 @@
+{
+  "name": "chip-mic",
+  "author": "Course Project Team",
+  "pins": ["VCC", "GND", "MOSI", "MISO", "SCK", "CS", "MODE"]
+}
