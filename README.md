@@ -32,9 +32,9 @@
 Чип `chip-mic` нужно скомпилировать в формат WebAssembly (.wasm). Выполните в терминале:
 ```bash
 wokwi-cli chip compile main/chip-mic.chip.c -o chips/chip-mic.chip.wasm
+```
 3. Запуск симуляции
 Выполните сборку проекта ESP-IDF:
-```
 ```bash
 idf.py build
 ```
