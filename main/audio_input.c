@@ -1,5 +1,6 @@
 #include "audio_input.h"
 #include "config.h"
+#include "esp_system.h"
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -28,12 +29,12 @@ static int wav_file_index = 0;
 static char wav_files[32][WAV_PATH_MAX];
 static int wav_file_count = 0;
 
-// Настройка входов (переключатели) и выходов (управление чипом)
+// Настройка входов (переключатели, кнопка) и выходов (управление чипом)
 static void gpio_setup(void) {
     gpio_config_t io_in = {
         .pin_bit_mask = (1ULL << PIN_MODE_SW) | (1ULL << PIN_BTN1) | (1ULL << PIN_SOURCE_SW),
         .mode = GPIO_MODE_INPUT,
-        .pull_up_en = GPIO_PULLUP_ENABLE,
+        .pull_up_en = GPIO_PULLUP_ENABLE, // Подтяжка к питанию (активный ноль)
     };
     gpio_config(&io_in);
 
@@ -164,7 +165,7 @@ static void open_next_wav(void) {
     open_next_wav();
 }
 
-// Чтение блока данных из WAV. Если файл кончился - переключаемся на следующий.
+// Чтение блока данных из WAV. Если файл кончился — переключаемся на следующий.
 static void read_from_sd(int16_t *buffer, int num_samples) {
     if (!sd_mounted || !wav_file) {
         memset(buffer, 0, num_samples * NUM_CHANNELS * sizeof(int16_t));
@@ -188,31 +189,40 @@ static void task_audio_input(void *arg) {
     int16_t raw[FRAME_SIZE * NUM_CHANNELS];
     uint32_t seq = 0;
     int last_mode = -1;
-    int last_source = -1;
 
     if (sd_init() == ESP_OK) {
         scan_wav_files();
     }
 
     while (1) {
+        // --- ОБРАБОТКА АППАРАТНОГО СБРОСА ---
+        if (gpio_get_level(PIN_BTN1) == 0) {
+            ESP_LOGW(TAG, "RESET BUTTON PRESSED. Rebooting...");
+            vTaskDelay(pdMS_TO_TICKS(100)); // Антидребезг
+            esp_restart();
+        }
+
         int mode_sw = gpio_get_level(PIN_MODE_SW);
         gpio_set_level(PIN_MODE_CHIP, mode_sw);
         
+        // Если переключили режим (SPEECH+NOISE <-> NOISE ONLY)
         if (mode_sw != last_mode) {
             ESP_LOGI(TAG, "MODE: %s", mode_sw == 0 ? "SPEECH+NOISE" : "NOISE ONLY");
             last_mode = mode_sw;
+            
+            // ОЧИЩАЕМ ОЧЕРЕДЬ, чтобы кадры старого режима не попали в новый
+            xQueueReset(s_queue);
         }
 
         int source_sw = gpio_get_level(PIN_SOURCE_SW);
         audio_source_t new_source = (source_sw == 0) ? SOURCE_CHIP : SOURCE_SD;
         
-        // Обработка переключения источника
+        // Обработка переключения источника (CHIP <-> SD_CARD)
         if (new_source != s_current_source) {
             s_current_source = new_source;
             ESP_LOGI(TAG, "SOURCE: %s", source_sw == 0 ? "CHIP" : "SD_CARD");
             
             if (s_current_source == SOURCE_SD) {
-                // Очищаем очередь, чтобы старые данные от чипа не попали в запись
                 xQueueReset(s_queue);
                 s_playback_finished = false;
                 wav_file_index = 0;
@@ -223,7 +233,7 @@ static void task_audio_input(void *arg) {
             }
         }
 
-        // Если файлы кончились - шлем тишину, чтобы не грузить DSP
+        // Если файлы кончились — шлем тишину, чтобы не грузить DSP
         if (s_current_source == SOURCE_SD && s_playback_finished) {
             memset(raw, 0, sizeof(raw));
             vTaskDelay(pdMS_TO_TICKS(16));
